@@ -1,26 +1,82 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
+  --background: #fffbeb;
   --foreground: #171717;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: Arial, Helvetica, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[8px] bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-400 focus:ring-offset-2 dark:focus:ring-offset-neutral-950;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[8px] border border-neutral-200 bg-white px-4 py-2.5 text-sm font-semibold text-neutral-700 transition hover:border-orange-200 hover:text-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:border-orange-500 dark:hover:text-orange-300;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-[8px] border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-300 dark:border-red-900 dark:bg-neutral-900 dark:text-red-300 dark:hover:bg-red-950;
+  }
+
+  .icon-btn {
+    @apply inline-flex h-10 w-10 items-center justify-center rounded-[8px] border border-neutral-200 bg-white text-neutral-700 transition hover:border-orange-200 hover:text-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-300 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:border-orange-500 dark:hover:text-orange-300;
+  }
+
+  .field {
+    @apply w-full rounded-[8px] border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-400 focus:ring-2 focus:ring-orange-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:focus:border-orange-500 dark:focus:ring-orange-950;
+  }
+
+  .field-label {
+    @apply text-sm font-medium text-neutral-700 dark:text-neutral-200;
+  }
+
+  .panel {
+    @apply rounded-[8px] border border-orange-100 bg-white/90 shadow-sm backdrop-blur dark:border-neutral-800 dark:bg-neutral-900/92;
+  }
+
+  .icon-surface {
+    @apply inline-flex h-10 w-10 items-center justify-center rounded-[8px] bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300;
+  }
+
+  .top-nav-button {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-[8px] px-3 py-2 text-sm font-medium text-neutral-600 transition hover:bg-amber-50 hover:text-orange-700 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-orange-300;
+  }
+
+  .top-nav-button-active {
+    @apply bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-200;
+  }
+
+  .segmented-button {
+    @apply min-h-10 rounded-[8px] px-3 py-2 text-sm font-semibold text-neutral-500 transition hover:text-orange-700 dark:text-neutral-400 dark:hover:text-orange-300;
+  }
+
+  .segmented-button-active {
+    @apply bg-white text-orange-700 shadow-sm dark:bg-neutral-900 dark:text-orange-300;
+  }
 }
