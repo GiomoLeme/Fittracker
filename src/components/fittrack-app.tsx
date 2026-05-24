@@ -2416,7 +2416,9 @@ function translateSupabaseError(message: string) {
     return "E-mail ainda nao confirmado. Confirme o link recebido ou desative Confirm email no Supabase para login imediato.";
   }
   if (lower.includes("email rate limit exceeded")) return "Muitos e-mails enviados. Aguarde alguns minutos antes de tentar de novo.";
-  if (lower.includes("signup is disabled")) return "Cadastro desativado no Supabase. Ative novos usuarios em Authentication > Providers > Email.";
+  if (lower.includes("signup is disabled") || lower.includes("email signups are disabled")) {
+    return "Cadastro por e-mail desativado no Supabase. Ative novos usuarios em Authentication > Providers > Email.";
+  }
   if (lower.includes("user already registered")) return "Este e-mail ja tem conta. Tente entrar.";
   if (lower.includes("password")) return "A senha precisa ter pelo menos 6 caracteres.";
   if (lower.includes("row-level security")) return "O Supabase bloqueou a acao por seguranca. Confira se o SQL foi executado.";
