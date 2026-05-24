@@ -7,7 +7,9 @@ function csvEscape(value: string | number | boolean | null) {
     return "";
   }
 
-  const raw = String(value);
+  const rawValue = String(value);
+  // Prevent spreadsheet formula injection when exported user text is opened in Excel/Sheets.
+  const raw = /^[=+\-@\t\r]/.test(rawValue) ? `'${rawValue}` : rawValue;
   if (raw.includes(",") || raw.includes('"') || raw.includes("\n")) {
     return `"${raw.replaceAll('"', '""')}"`;
   }

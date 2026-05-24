@@ -33,22 +33,25 @@ Para facilitar os testes:
 
 Se aparecer uma mensagem de sucesso, o banco esta pronto.
 
-## 4. Copiar chaves do projeto
+## 4. Copiar e rotacionar chaves do projeto
 
 1. Va em Project Settings.
 2. Abra API.
-3. Copie:
+3. Se alguma chave antiga ja foi exposta, rotacione a `anon public key`.
+4. Copie:
    - Project URL.
-   - anon public key.
+   - anon public key rotacionada.
 
 ## 5. Criar `.env.local`
 
 Na pasta `fittrack-simples`, crie um arquivo chamado `.env.local` com:
 
 ```bash
-NEXT_PUBLIC_SUPABASE_URL=cole_a_project_url_aqui
-NEXT_PUBLIC_SUPABASE_ANON_KEY=cole_a_anon_public_key_aqui
+SUPABASE_URL=cole_a_project_url_aqui
+SUPABASE_ANON_KEY=cole_a_anon_key_rotacionada_aqui
 ```
+
+Nao use variaveis `NEXT_PUBLIC_*` para chaves. O frontend chama apenas as rotas `/api/*` do Next, e o servidor faz as chamadas ao Supabase.
 
 Depois disso, reinicie o servidor:
 
@@ -62,4 +65,3 @@ npm.cmd run dev
 2. Crie uma conta com e-mail e senha.
 3. Escolha criar o treino ABCD padrao.
 4. Teste marcar treino, criar metas e registrar medidas.
-
