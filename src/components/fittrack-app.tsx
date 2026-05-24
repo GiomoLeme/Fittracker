@@ -46,6 +46,7 @@ import {
   fetchAppData,
   getAuthSession,
   requestAppAction,
+  resendConfirmation,
   signIn,
   signOutRequest,
   signUp,
@@ -126,6 +127,7 @@ export function FitTrackApp() {
   const [view, setView] = useState<AppView>("home");
   const [notice, setNotice] = useState<NoticeState>(null);
   const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(false);
   const [selectedWorkoutForDetail, setSelectedWorkoutForDetail] = useState("");
   const [calendarDate, setCalendarDate] = useState(() => new Date());
@@ -248,6 +250,7 @@ export function FitTrackApp() {
     try {
       if (authMode === "login") {
         const result = await signIn(email, password);
+        setPendingConfirmationEmail(null);
         setUser(result.user);
         setNotice({ type: "success", message: "Login realizado." });
       } else {
@@ -255,12 +258,15 @@ export function FitTrackApp() {
         setUser(result.user);
 
         if (result.user) {
+          setPendingConfirmationEmail(null);
           setNotice({ type: "success", message: "Conta criada e login realizado." });
         } else {
+          setPendingConfirmationEmail(email);
+          setAuthMode("login");
           setNotice({
             type: "info",
             message:
-              "Conta criada. Se voce nao entrou automaticamente, confirme o e-mail ou desative a confirmacao no Supabase.",
+              "Cadastro recebido. Confirme o e-mail antes de entrar, ou desative a confirmacao no Supabase para login imediato.",
           });
         }
       }
@@ -268,6 +274,25 @@ export function FitTrackApp() {
       setNotice({
         type: "error",
         message: error instanceof Error ? translateSupabaseError(error.message) : "Nao foi possivel autenticar.",
+      });
+    } finally {
+      setSubmitting(null);
+    }
+  }
+
+  async function handleResendConfirmation() {
+    if (!pendingConfirmationEmail || submitting) {
+      return;
+    }
+
+    setSubmitting("resend-confirmation");
+    try {
+      await resendConfirmation(pendingConfirmationEmail);
+      setNotice({ type: "success", message: "E-mail de confirmacao reenviado." });
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message: error instanceof Error ? translateSupabaseError(error.message) : "Nao foi possivel reenviar a confirmacao.",
       });
     } finally {
       setSubmitting(null);
@@ -653,7 +678,10 @@ export function FitTrackApp() {
         <AuthScreen
           authMode={authMode}
           isSubmitting={submitting === "auth"}
+          pendingConfirmationEmail={pendingConfirmationEmail}
+          resendSubmitting={submitting === "resend-confirmation"}
           onModeChange={setAuthMode}
+          onResendConfirmation={handleResendConfirmation}
           onSubmit={handleAuth}
         />
         {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
@@ -867,12 +895,18 @@ function SupabaseSetupScreen() {
 function AuthScreen({
   authMode,
   isSubmitting,
+  pendingConfirmationEmail,
+  resendSubmitting,
   onModeChange,
+  onResendConfirmation,
   onSubmit,
 }: {
   authMode: "login" | "signup";
   isSubmitting: boolean;
+  pendingConfirmationEmail: string | null;
+  resendSubmitting: boolean;
   onModeChange: (mode: "login" | "signup") => void;
+  onResendConfirmation: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
@@ -926,8 +960,22 @@ function AuthScreen({
           </form>
 
           <p className="mt-4 text-center text-xs leading-5 text-neutral-500">
-            Se uma conta criada pelo site nao entrar, verifique se a confirmacao de e-mail esta desativada no Supabase.
+            {authMode === "signup"
+              ? "Se a confirmacao de e-mail estiver ativa no Supabase, o login so libera depois da confirmacao."
+              : "Use o mesmo e-mail confirmado no Supabase para entrar."}
           </p>
+
+          {pendingConfirmationEmail && (
+            <div className="mt-4 rounded-[8px] border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900 dark:border-orange-900 dark:bg-orange-950 dark:text-orange-100">
+              <p className="font-medium">Confirme o cadastro para entrar</p>
+              <p className="mt-1 text-xs leading-5">
+                Enviamos a confirmacao para {pendingConfirmationEmail}. Depois de confirmar, volte aqui e faca login.
+              </p>
+              <button className="btn-secondary mt-3 w-full" disabled={resendSubmitting} onClick={onResendConfirmation} type="button">
+                {resendSubmitting ? "Reenviando..." : "Reenviar confirmacao"}
+              </button>
+            </div>
+          )}
         </div>
       </section>
     </main>
@@ -2365,8 +2413,10 @@ function translateSupabaseError(message: string) {
   const lower = message.toLowerCase();
   if (lower.includes("invalid login credentials")) return "E-mail ou senha incorretos.";
   if (lower.includes("email not confirmed")) {
-    return "E-mail ainda nao confirmado. Confirme o e-mail ou desative a confirmacao no Supabase.";
+    return "E-mail ainda nao confirmado. Confirme o link recebido ou desative Confirm email no Supabase para login imediato.";
   }
+  if (lower.includes("email rate limit exceeded")) return "Muitos e-mails enviados. Aguarde alguns minutos antes de tentar de novo.";
+  if (lower.includes("signup is disabled")) return "Cadastro desativado no Supabase. Ative novos usuarios em Authentication > Providers > Email.";
   if (lower.includes("user already registered")) return "Este e-mail ja tem conta. Tente entrar.";
   if (lower.includes("password")) return "A senha precisa ter pelo menos 6 caracteres.";
   if (lower.includes("row-level security")) return "O Supabase bloqueou a acao por seguranca. Confira se o SQL foi executado.";

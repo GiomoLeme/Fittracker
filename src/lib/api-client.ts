@@ -77,6 +77,13 @@ export function signUp(email: string, password: string) {
   });
 }
 
+export function resendConfirmation(email: string) {
+  return apiRequest<{ ok: true }>("/api/auth/resend-confirmation", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
 export function signOutRequest() {
   return apiRequest<{ ok: true }>("/api/auth/logout", {
     method: "POST",
