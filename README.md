@@ -77,12 +77,14 @@ supabase/schema.sql
 
 Para facilitar testes locais, no Supabase va em **Authentication > Providers > Email** e deixe a confirmacao de e-mail desativada.
 
-Depois, crie um arquivo `.env.local` na raiz do projeto com as variaveis publicas do Supabase:
+Depois, crie um arquivo `.env.local` na raiz do projeto com as variaveis server-side do Supabase:
 
 ```bash
-NEXT_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=sua-chave-anon-publica
+SUPABASE_URL=https://seu-projeto.supabase.co
+SUPABASE_ANON_KEY=sua-chave-anon-rotacionada
 ```
+
+Se alguma chave ja foi exposta, rotacione a `anon key` em **Project Settings > API** no Supabase e atualize a variavel `SUPABASE_ANON_KEY`. O app nao usa `NEXT_PUBLIC_*` para chaves.
 
 Inicie o projeto:
 
@@ -123,6 +125,7 @@ Ainda existem varias melhorias possiveis para versoes futuras, como PWA/offline,
 ## Observacoes
 
 - O arquivo `.env.local` nao deve ser enviado para o GitHub.
-- A chave `anon` do Supabase pode ser usada no frontend, mas a `service_role` nunca deve ser exposta.
+- As chaves do Supabase ficam apenas no servidor Next. A `service_role` nunca deve ser usada no frontend nem colocada neste app.
+- As rotas publicas passam por rate limiting por IP e por usuario autenticado; em deploy multi-instancia, use um store compartilhado como Redis/Upstash no lugar do store em memoria.
 - O treino padrao ABCD e apenas um ponto de partida editavel.
 - O app nao substitui orientacao profissional de educacao fisica, saude ou nutricao.

@@ -30,7 +30,6 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { User } from "@supabase/supabase-js";
 import { clsx } from "clsx";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
@@ -43,7 +42,16 @@ import {
   YAxis,
 } from "recharts";
 
-import { dayNames, defaultAbcdPlan, goalTypeOptions, muscleOptions, shortDayNames } from "@/lib/default-data";
+import {
+  fetchAppData,
+  getAuthSession,
+  requestAppAction,
+  signIn,
+  signOutRequest,
+  signUp,
+  type AuthUser,
+} from "@/lib/api-client";
+import { dayNames, goalTypeOptions, muscleOptions, shortDayNames } from "@/lib/default-data";
 import { exportCsv, exportJson } from "@/lib/export-data";
 import {
   calculateBmi,
@@ -55,7 +63,6 @@ import {
   numberOrNull,
   textOrNull,
 } from "@/lib/format";
-import { getSupabaseBrowserClient } from "@/lib/supabase";
 import type {
   AppData,
   AppView,
@@ -110,8 +117,8 @@ const workoutIconOptions = [
 ] as const;
 
 export function FitTrackApp() {
-  const [supabase] = useState(() => getSupabaseBrowserClient());
-  const [user, setUser] = useState<User | null>(null);
+  const [serverConfigured, setServerConfigured] = useState(true);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(false);
   const [submitting, setSubmitting] = useState<string | null>(null);
@@ -133,183 +140,61 @@ export function FitTrackApp() {
 
   const today = localDateKey();
 
-  const ensureProfile = useCallback(
-    async (currentUser: User) => {
-      if (!supabase) {
-        return null;
-      }
-
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", currentUser.id)
-        .maybeSingle<Profile>();
-
-      if (profileError) {
-        throw profileError;
-      }
-
-      if (profile) {
-        return profile;
-      }
-
-      const fallbackName = currentUser.email?.split("@")[0] ?? "Usuario";
-      const { data: inserted, error } = await supabase
-        .from("profiles")
-        .insert({
-          id: currentUser.id,
-          name: fallbackName,
-          onboarding_completed: false,
-        })
-        .select("*")
-        .single<Profile>();
-
-      if (error) {
-        throw error;
-      }
-
-      return inserted;
-    },
-    [supabase],
-  );
-
-  const loadData = useCallback(
-    async (currentUser: User) => {
-      if (!supabase) {
-        return;
-      }
-
-      setDataLoading(true);
-      try {
-        const profile = await ensureProfile(currentUser);
-        const [
-          workoutsResult,
-          exercisesResult,
-          routineResult,
-          logsResult,
-          loadLogsResult,
-          goalsResult,
-          dailyLogsResult,
-          measurementsResult,
-        ] = await Promise.all([
-          supabase.from("workouts").select("*").eq("user_id", currentUser.id).order("sort_order"),
-          supabase.from("exercises").select("*").eq("user_id", currentUser.id).order("name"),
-          supabase.from("weekly_routine").select("*").eq("user_id", currentUser.id).order("day_of_week"),
-          supabase
-            .from("workout_logs")
-            .select("*, workouts(id, name, split_code)")
-            .eq("user_id", currentUser.id)
-            .order("date", { ascending: false }),
-          supabase
-            .from("exercise_load_logs")
-            .select("*, exercises(id, name, muscle)")
-            .eq("user_id", currentUser.id)
-            .order("date", { ascending: false }),
-          supabase.from("goals").select("*").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
-          supabase.from("daily_logs").select("*").eq("user_id", currentUser.id).order("date", { ascending: false }),
-          supabase
-            .from("body_measurements")
-            .select("*")
-            .eq("user_id", currentUser.id)
-            .order("date", { ascending: true }),
-        ]);
-
-        const results = [
-          workoutsResult,
-          exercisesResult,
-          routineResult,
-          logsResult,
-          loadLogsResult,
-          goalsResult,
-          dailyLogsResult,
-          measurementsResult,
-        ];
-        const failed = results.find((result) => result.error);
-        if (failed?.error) {
-          throw failed.error;
-        }
-
-        const workouts = (workoutsResult.data ?? []) as Workout[];
-        let workoutExercises: WorkoutExercise[] = [];
-
-        if (workouts.length > 0) {
-          const { data: rows, error } = await supabase
-            .from("workout_exercises")
-            .select("*, exercises(id, user_id, name, muscle, muscle_group, created_at)")
-            .in(
-              "workout_id",
-              workouts.map((workout) => workout.id),
-            )
-            .order("sort_order");
-
-          if (error) {
-            throw error;
-          }
-
-          workoutExercises = (rows ?? []) as WorkoutExercise[];
-        }
-
-        const firstWorkout = workouts[0]?.id ?? "";
+  const loadData = useCallback(async () => {
+    setDataLoading(true);
+    try {
+      const appData = await fetchAppData();
+      const firstWorkout = appData.workouts[0]?.id ?? "";
         setSelectedWorkoutForDetail((current) =>
-          workouts.some((workout) => workout.id === current) ? current : firstWorkout,
+          appData.workouts.some((workout) => workout.id === current) ? current : firstWorkout,
         );
-        setSelectedWorkoutId((current) => (workouts.some((workout) => workout.id === current) ? current : firstWorkout));
+      setSelectedWorkoutId((current) => (appData.workouts.some((workout) => workout.id === current) ? current : firstWorkout));
 
-        setData({
-          profile,
-          workouts,
-          exercises: (exercisesResult.data ?? []) as Exercise[],
-          workoutExercises,
-          weeklyRoutine: (routineResult.data ?? []) as WeeklyRoutine[],
-          workoutLogs: (logsResult.data ?? []) as WorkoutLog[],
-          loadLogs: (loadLogsResult.data ?? []) as ExerciseLoadLog[],
-          goals: (goalsResult.data ?? []) as Goal[],
-          dailyLogs: (dailyLogsResult.data ?? []) as DailyLog[],
-          measurements: (measurementsResult.data ?? []) as BodyMeasurement[],
-        });
-      } catch (error) {
-        setNotice({
-          type: "error",
-          message: error instanceof Error ? translateSupabaseError(error.message) : "Nao foi possivel carregar seus dados.",
-        });
-      } finally {
-        setDataLoading(false);
-      }
-    },
-    [ensureProfile, supabase],
-  );
+      setData(appData);
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message: error instanceof Error ? translateSupabaseError(error.message) : "Nao foi possivel carregar seus dados.",
+      });
+    } finally {
+      setDataLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (!supabase) {
-      setAuthLoading(false);
-      return;
-    }
-
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data: sessionData }) => {
-      if (!mounted) {
-        return;
-      }
-      setUser(sessionData.session?.user ?? null);
-      setAuthLoading(false);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
+    getAuthSession()
+      .then((session) => {
+        if (!mounted) {
+          return;
+        }
+        setServerConfigured(session.configured);
+        setUser(session.user);
+      })
+      .catch((error) => {
+        if (!mounted) {
+          return;
+        }
+        setNotice({
+          type: "error",
+          message: error instanceof Error ? translateSupabaseError(error.message) : "Nao foi possivel validar sua sessao.",
+        });
+      })
+      .finally(() => {
+        if (mounted) {
+          setAuthLoading(false);
+        }
+      });
 
     return () => {
       mounted = false;
-      subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, []);
 
   useEffect(() => {
     if (user) {
-      void loadData(user);
+      void loadData();
     } else {
       setData(emptyData);
     }
@@ -340,13 +225,13 @@ export function FitTrackApp() {
 
   async function refresh() {
     if (user) {
-      await loadData(user);
+      await loadData();
     }
   }
 
   async function handleAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || submitting) {
+    if (submitting) {
       return;
     }
 
@@ -362,23 +247,14 @@ export function FitTrackApp() {
     setSubmitting("auth");
     try {
       if (authMode === "login") {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) {
-          throw error;
-        }
+        const result = await signIn(email, password);
+        setUser(result.user);
         setNotice({ type: "success", message: "Login realizado." });
       } else {
-        const { data: signUpData, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: { emailRedirectTo: window.location.origin },
-        });
+        const result = await signUp(email, password);
+        setUser(result.user);
 
-        if (error) {
-          throw error;
-        }
-
-        if (signUpData.session) {
+        if (result.user) {
           setNotice({ type: "success", message: "Conta criada e login realizado." });
         } else {
           setNotice({
@@ -399,34 +275,19 @@ export function FitTrackApp() {
   }
 
   async function signOut() {
-    if (!supabase) {
-      return;
-    }
-
-    await supabase.auth.signOut();
+    await signOutRequest();
+    setUser(null);
     setView("home");
   }
 
   async function completeOnboarding(useDefaultPlan: boolean) {
-    if (!supabase || !user || submitting) {
+    if (!user || submitting) {
       return;
     }
 
     setSubmitting("onboarding");
     try {
-      if (useDefaultPlan && data.workouts.length === 0) {
-        await createDefaultAbcdPlan(user.id);
-      }
-
-      const { error } = await supabase
-        .from("profiles")
-        .update({ onboarding_completed: true, updated_at: new Date().toISOString() })
-        .eq("id", user.id);
-
-      if (error) {
-        throw error;
-      }
-
+      await requestAppAction("completeOnboarding", { useDefaultPlan });
       setNotice({ type: "success", message: "Configuracao inicial salva." });
       await refresh();
     } catch (error) {
@@ -439,83 +300,9 @@ export function FitTrackApp() {
     }
   }
 
-  async function createDefaultAbcdPlan(userId: string) {
-    if (!supabase) {
-      return;
-    }
-
-    for (const [workoutIndex, plan] of defaultAbcdPlan.entries()) {
-      const { data: workout, error: workoutError } = await supabase
-        .from("workouts")
-        .insert({
-          user_id: userId,
-          name: plan.name,
-          description: null,
-          split_code: plan.code,
-          sort_order: workoutIndex + 1,
-        })
-        .select("*")
-        .single<Workout>();
-
-      if (workoutError) {
-        throw workoutError;
-      }
-
-      const { data: insertedExercises, error: exerciseError } = await supabase
-        .from("exercises")
-        .insert(
-          plan.exercises.map((exercise) => ({
-            user_id: userId,
-            name: exercise.name,
-            muscle: exercise.muscle,
-            muscle_group: exercise.muscle,
-          })),
-        )
-        .select("*");
-
-      if (exerciseError) {
-        throw exerciseError;
-      }
-
-      const exerciseRows = (insertedExercises ?? []) as Exercise[];
-      const { error: workoutExerciseError } = await supabase.from("workout_exercises").insert(
-        exerciseRows.map((exercise, exerciseIndex) => {
-          const source = plan.exercises[exerciseIndex];
-          return {
-            workout_id: workout.id,
-            exercise_id: exercise.id,
-            sets: source.sets,
-            reps: source.reps,
-            reference_load: null,
-            sort_order: exerciseIndex + 1,
-            notes: null,
-          };
-        }),
-      );
-
-      if (workoutExerciseError) {
-        throw workoutExerciseError;
-      }
-
-      const { error: routineError } = await supabase.from("weekly_routine").upsert(
-        {
-          user_id: userId,
-          day_of_week: plan.dayOfWeek,
-          workout_id: workout.id,
-          active: true,
-        },
-        { onConflict: "user_id,day_of_week" },
-      );
-
-      if (routineError) {
-        throw routineError;
-      }
-    }
-  }
-
   async function saveWorkout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || submitting) {
+    if (!user || submitting) {
       return;
     }
 
@@ -523,6 +310,7 @@ export function FitTrackApp() {
     const workoutId = textOrNull(form.get("workout_id"));
     const dayValue = textOrNull(form.get("day_of_week"));
     const name = textOrNull(form.get("name"));
+    const iconKey = textOrNull(form.get("icon_key")) ?? "dumbbell";
 
     if (!name) {
       setNotice({ type: "error", message: "Informe o nome do treino." });
@@ -531,50 +319,20 @@ export function FitTrackApp() {
 
     setSubmitting("workout");
     try {
-      const basePayload = {
+      const result = await requestAppAction("saveWorkout", {
+        workoutId,
+        dayOfWeek: dayValue === null ? null : Number(dayValue),
         name,
-        description: null,
-        split_code: textOrNull(form.get("icon_key")) ?? "dumbbell",
+        iconKey,
         active: workoutId ? form.getAll("active").includes("on") : true,
-        updated_at: new Date().toISOString(),
-      };
-
-      const result = workoutId
-        ? await supabase.from("workouts").update(basePayload).eq("id", workoutId).select("*").single<Workout>()
-        : await supabase
-            .from("workouts")
-            .insert({
-              ...basePayload,
-              user_id: user.id,
-              sort_order: data.workouts.length + 1,
-            })
-            .select("*")
-            .single<Workout>();
-
-      if (result.error) {
-        throw result.error;
-      }
-
-      if (dayValue) {
-        const { error } = await supabase.from("weekly_routine").upsert(
-          {
-            user_id: user.id,
-            day_of_week: Number(dayValue),
-            workout_id: result.data.id,
-            active: true,
-          },
-          { onConflict: "user_id,day_of_week" },
-        );
-
-        if (error) {
-          throw error;
-        }
-      } else if (workoutId) {
-        await supabase.from("weekly_routine").delete().eq("user_id", user.id).eq("workout_id", workoutId);
-      }
+      });
+      const savedWorkoutId =
+        typeof result.result === "object" && result.result !== null && "workoutId" in result.result
+          ? String(result.result.workoutId)
+          : workoutId ?? "";
 
       setWorkoutModal(null);
-      setSelectedWorkoutForDetail(result.data.id);
+      setSelectedWorkoutForDetail(savedWorkoutId);
       setNotice({ type: "success", message: workoutId ? "Treino atualizado." : "Treino criado." });
       await refresh();
     } catch (error) {
@@ -588,27 +346,26 @@ export function FitTrackApp() {
   }
 
   async function deleteWorkout(workoutId: string) {
-    if (!supabase || submitting) {
+    if (submitting) {
       return;
     }
 
     setSubmitting("delete-workout");
-    const { error } = await supabase.from("workouts").delete().eq("id", workoutId);
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+    try {
+      await requestAppAction("deleteWorkout", { workoutId });
+      setSelectedWorkoutForDetail("");
+      setNotice({ type: "success", message: "Treino removido." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao remover treino." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setSelectedWorkoutForDetail("");
-    setNotice({ type: "success", message: "Treino removido." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function saveExercise(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || !selectedWorkout || !exerciseModal || submitting) {
+    if (!user || !selectedWorkout || !exerciseModal || submitting) {
       return;
     }
 
@@ -626,68 +383,17 @@ export function FitTrackApp() {
 
     setSubmitting("exercise");
     try {
-      if (exerciseModal.mode === "edit") {
-        const exerciseId = exerciseModal.item.exercise_id;
-        const { error: exerciseError } = await supabase
-          .from("exercises")
-          .update({ name, muscle, muscle_group: muscle })
-          .eq("id", exerciseId);
-
-        if (exerciseError) {
-          throw exerciseError;
-        }
-
-        const { error: itemError } = await supabase
-          .from("workout_exercises")
-          .update({
-            sets,
-            reps,
-            reference_load: referenceLoad,
-            notes: null,
-          })
-          .eq("id", exerciseModal.item.id);
-
-        if (itemError) {
-          throw itemError;
-        }
-      } else {
-        const existingExercise = data.exercises.find(
-          (exercise) => exercise.name.toLowerCase() === name.toLowerCase() && exercise.muscle === muscle,
-        );
-        let exerciseId = existingExercise?.id;
-
-        if (!exerciseId) {
-          const { data: exercise, error } = await supabase
-            .from("exercises")
-            .insert({
-              user_id: user.id,
-              name,
-              muscle,
-              muscle_group: muscle,
-            })
-            .select("*")
-            .single<Exercise>();
-
-          if (error) {
-            throw error;
-          }
-          exerciseId = exercise.id;
-        }
-
-        const { error } = await supabase.from("workout_exercises").insert({
-          workout_id: selectedWorkout.id,
-          exercise_id: exerciseId,
-          sets,
-          reps,
-          reference_load: referenceLoad,
-          sort_order: selectedWorkoutExercises.length + 1,
-          notes: null,
-        });
-
-        if (error) {
-          throw error;
-        }
-      }
+      await requestAppAction("saveExercise", {
+        mode: exerciseModal.mode,
+        workoutId: selectedWorkout.id,
+        workoutExerciseId: exerciseModal.mode === "edit" ? exerciseModal.item.id : null,
+        exerciseId: exerciseModal.mode === "edit" ? exerciseModal.item.exercise_id : null,
+        exerciseName: name,
+        muscle,
+        sets,
+        reps,
+        referenceLoad,
+      });
 
       setExerciseModal(null);
       setNotice({ type: "success", message: exerciseModal.mode === "edit" ? "Exercicio atualizado." : "Exercicio adicionado." });
@@ -703,32 +409,30 @@ export function FitTrackApp() {
   }
 
   async function removeWorkoutExercise(itemId: string) {
-    if (!supabase || submitting) {
+    if (submitting) {
       return;
     }
 
     setSubmitting("remove-exercise");
-    const { error } = await supabase.from("workout_exercises").delete().eq("id", itemId);
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+    try {
+      await requestAppAction("removeWorkoutExercise", { workoutExerciseId: itemId });
+      setNotice({ type: "success", message: "Exercicio removido." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao remover exercicio." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setNotice({ type: "success", message: "Exercicio removido." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function saveLoadLog(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || !loadModal || submitting) {
+    if (!user || !loadModal || submitting) {
       return;
     }
 
     const form = new FormData(event.currentTarget);
     const load = numberOrNull(form.get("load"));
-    const exerciseId = loadModal.item.exercise_id;
 
     if (load === null) {
       setNotice({ type: "error", message: "Informe a carga usada." });
@@ -737,28 +441,10 @@ export function FitTrackApp() {
 
     setSubmitting("load");
     try {
-      const { error: logError } = await supabase.from("exercise_load_logs").insert({
-        user_id: user.id,
-        exercise_id: exerciseId,
+      await requestAppAction("saveLoadLog", {
+        workoutExerciseId: loadModal.item.id,
         load,
-        sets: loadModal.item.sets,
-        reps: loadModal.item.reps,
-        date: today,
-        notes: null,
       });
-
-      if (logError) {
-        throw logError;
-      }
-
-      const { error: updateError } = await supabase
-        .from("workout_exercises")
-        .update({ reference_load: load })
-        .eq("id", loadModal.item.id);
-
-      if (updateError) {
-        throw updateError;
-      }
 
       setLoadModal(null);
       setNotice({ type: "success", message: "Carga atualizada." });
@@ -774,57 +460,47 @@ export function FitTrackApp() {
   }
 
   async function markWorkout(date: string, workoutId: string, closeModal = true) {
-    if (!supabase || !user || !workoutId || submitting) {
+    if (!user || !workoutId || submitting) {
       return;
     }
 
     setSubmitting("mark-workout");
-    const { error } = await supabase.from("workout_logs").upsert(
-      {
-        user_id: user.id,
-        workout_id: workoutId,
-        date,
-      },
-      { onConflict: "user_id,date" },
-    );
-
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+    try {
+      await requestAppAction("markWorkout", { date, workoutId });
+      if (closeModal) {
+        setMarkModalOpen(false);
+        setCalendarEditDate(null);
+      }
+      setNotice({ type: "success", message: "Treino registrado." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao registrar treino." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    if (closeModal) {
-      setMarkModalOpen(false);
-      setCalendarEditDate(null);
-    }
-    setNotice({ type: "success", message: "Treino registrado." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function deleteWorkoutLog(date: string) {
-    if (!supabase || !user || submitting) {
+    if (!user || submitting) {
       return;
     }
 
     setSubmitting("delete-log");
-    const { error } = await supabase.from("workout_logs").delete().eq("user_id", user.id).eq("date", date);
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+    try {
+      await requestAppAction("deleteWorkoutLog", { date });
+      setCalendarEditDate(null);
+      setNotice({ type: "success", message: "Registro removido." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao remover registro." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setCalendarEditDate(null);
-    setNotice({ type: "success", message: "Registro removido." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function saveGoal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || submitting) {
+    if (!user || submitting) {
       return;
     }
 
@@ -839,83 +515,72 @@ export function FitTrackApp() {
     }
 
     setSubmitting("goal");
-    const { error } = await supabase.from("goals").insert({
-      user_id: user.id,
-      type,
-      title: textOrNull(form.get("title")) ?? option?.label ?? "Meta",
-      target_value: targetValue,
-      unit: textOrNull(form.get("unit")) ?? option?.unit ?? "",
-      period: textOrNull(form.get("period")) ?? "weekly",
-      active: true,
-    });
+    try {
+      await requestAppAction("saveGoal", {
+        type,
+        title: textOrNull(form.get("title")) ?? option?.label ?? null,
+        targetValue,
+        unit: textOrNull(form.get("unit")) ?? option?.unit ?? null,
+        period: textOrNull(form.get("period")) ?? "weekly",
+      });
 
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+      setGoalModalOpen(false);
+      setNotice({ type: "success", message: "Meta criada." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao criar meta." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setGoalModalOpen(false);
-    setNotice({ type: "success", message: "Meta criada." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function deleteGoal(goalId: string) {
-    if (!supabase || submitting) {
+    if (submitting) {
       return;
     }
 
     setSubmitting("delete-goal");
-    const { error } = await supabase.from("goals").delete().eq("id", goalId);
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+    try {
+      await requestAppAction("deleteGoal", { goalId });
+      setNotice({ type: "success", message: "Meta removida." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao remover meta." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setNotice({ type: "success", message: "Meta removida." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function saveDailyLog(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || submitting) {
+    if (!user || submitting) {
       return;
     }
 
     const form = new FormData(event.currentTarget);
     setSubmitting("daily");
-    const { error } = await supabase.from("daily_logs").upsert(
-      {
-        user_id: user.id,
-        date: today,
-        water_ml: integerOrNull(form.get("water_ml")),
-        cardio_minutes: integerOrNull(form.get("cardio_minutes")),
+    try {
+      await requestAppAction("saveDailyLog", {
+        waterMl: integerOrNull(form.get("water_ml")),
+        cardioMinutes: integerOrNull(form.get("cardio_minutes")),
         calories: integerOrNull(form.get("calories")),
-        checklist_water: form.get("checklist_water") === "on",
-        checklist_cardio: form.get("checklist_cardio") === "on",
-        checklist_calories: form.get("checklist_calories") === "on",
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id,date" },
-    );
+        checklistWater: form.get("checklist_water") === "on",
+        checklistCardio: form.get("checklist_cardio") === "on",
+        checklistCalories: form.get("checklist_calories") === "on",
+      });
 
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+      setNotice({ type: "success", message: "Registro de hoje salvo." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao salvar registro." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setNotice({ type: "success", message: "Registro de hoje salvo." });
-    await refresh();
-    setSubmitting(null);
   }
 
   async function saveBodyMetric(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || !metricModal || submitting) {
+    if (!user || !metricModal || submitting) {
       return;
     }
 
@@ -926,38 +591,9 @@ export function FitTrackApp() {
       return;
     }
 
-    const existing = data.measurements.find((measurement) => measurement.date === today);
-    const nextWeight = metricModal === "weight" ? value : existing?.weight_kg ?? data.profile?.current_weight_kg ?? null;
-    const nextBodyFat = metricModal === "body_fat" ? value : existing?.body_fat_percent ?? data.profile?.body_fat_percent ?? null;
-    const bmi = calculateBmi(nextWeight, data.profile?.height_cm ?? null);
-
     setSubmitting("metric");
     try {
-      const { error: measurementError } = await supabase.from("body_measurements").upsert(
-        {
-          user_id: user.id,
-          date: today,
-          weight_kg: nextWeight,
-          body_fat_percent: nextBodyFat,
-          bmi,
-          notes: null,
-        },
-        { onConflict: "user_id,date" },
-      );
-
-      if (measurementError) {
-        throw measurementError;
-      }
-
-      const profileUpdate =
-        metricModal === "weight"
-          ? { current_weight_kg: value, updated_at: new Date().toISOString() }
-          : { body_fat_percent: value, updated_at: new Date().toISOString() };
-
-      const { error: profileError } = await supabase.from("profiles").update(profileUpdate).eq("id", user.id);
-      if (profileError) {
-        throw profileError;
-      }
+      await requestAppAction("saveBodyMetric", { metric: metricModal, value });
 
       setMetricModal(null);
       setNotice({ type: "success", message: metricModal === "weight" ? "Peso atualizado." : "Gordura corporal atualizada." });
@@ -974,37 +610,32 @@ export function FitTrackApp() {
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabase || !user || submitting) {
+    if (!user || submitting) {
       return;
     }
 
     const form = new FormData(event.currentTarget);
     setSubmitting("profile");
-    const { error } = await supabase
-      .from("profiles")
-      .update({
+    try {
+      await requestAppAction("saveProfile", {
         name: textOrNull(form.get("name")),
         age: integerOrNull(form.get("age")),
         sex: textOrNull(form.get("sex")),
-        height_cm: numberOrNull(form.get("height_cm")),
-        current_weight_kg: numberOrNull(form.get("current_weight_kg")),
-        body_fat_percent: numberOrNull(form.get("body_fat_percent")),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", user.id);
+        heightCm: numberOrNull(form.get("height_cm")),
+        currentWeightKg: numberOrNull(form.get("current_weight_kg")),
+        bodyFatPercent: numberOrNull(form.get("body_fat_percent")),
+      });
 
-    if (error) {
-      setNotice({ type: "error", message: translateSupabaseError(error.message) });
+      setNotice({ type: "success", message: "Perfil salvo." });
+      await refresh();
+    } catch (error) {
+      setNotice({ type: "error", message: error instanceof Error ? translateSupabaseError(error.message) : "Erro ao salvar perfil." });
+    } finally {
       setSubmitting(null);
-      return;
     }
-
-    setNotice({ type: "success", message: "Perfil salvo." });
-    await refresh();
-    setSubmitting(null);
   }
 
-  if (!supabase) {
+  if (!serverConfigured) {
     return <SupabaseSetupScreen />;
   }
 
@@ -1224,8 +855,8 @@ function SupabaseSetupScreen() {
             O app precisa das variaveis de ambiente para conectar autenticacao e banco.
           </p>
           <div className="rounded-[8px] bg-neutral-950 p-4 font-mono text-xs text-neutral-50">
-            <p>NEXT_PUBLIC_SUPABASE_URL=https://seu-projeto.supabase.co</p>
-            <p>NEXT_PUBLIC_SUPABASE_ANON_KEY=sua-chave-anon-publica</p>
+            <p>SUPABASE_URL=https://seu-projeto.supabase.co</p>
+            <p>SUPABASE_ANON_KEY=sua-chave-anon-rotacionada</p>
           </div>
         </section>
       </main>
@@ -1278,8 +909,17 @@ function AuthScreen({
           </div>
 
           <form className="mt-5 space-y-4" onSubmit={onSubmit}>
-            <Field label="E-mail" name="email" placeholder="voce@email.com" type="email" required />
-            <Field label="Senha" name="password" placeholder="minimo 6 caracteres" type="password" required />
+            <Field label="E-mail" name="email" placeholder="voce@email.com" type="email" maxLength={254} autoComplete="email" required />
+            <Field
+              label="Senha"
+              name="password"
+              placeholder="minimo 6 caracteres"
+              type="password"
+              minLength={6}
+              maxLength={128}
+              autoComplete={authMode === "login" ? "current-password" : "new-password"}
+              required
+            />
             <button className="btn-primary min-h-11 w-full" disabled={isSubmitting} type="submit">
               {isSubmitting ? "Aguarde..." : authMode === "login" ? "Entrar" : "Criar conta"}
             </button>
@@ -1466,7 +1106,7 @@ function DailyInput({
         <span className="font-medium text-neutral-900 dark:text-neutral-100">{label}</span>
       </div>
       <div className="flex items-center gap-2">
-        <input className="field" defaultValue={defaultValue} name={name} type="number" />
+        <input className="field" defaultValue={defaultValue} name={name} type="number" min={0} max={name === "cardio_minutes" ? 1440 : 20000} />
         <span className="w-10 text-sm text-neutral-500">{suffix}</span>
       </div>
       <label className="mt-3 flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
@@ -1895,8 +1535,8 @@ function ProfileView({
         <h2 className="text-xl font-semibold text-neutral-950 dark:text-neutral-50">Perfil</h2>
         <p className="mt-1 text-sm text-neutral-500">{email}</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Field label="Nome" name="name" defaultValue={profile?.name ?? ""} />
-          <Field label="Idade" name="age" type="number" defaultValue={profile?.age ?? ""} />
+          <Field label="Nome" name="name" defaultValue={profile?.name ?? ""} maxLength={80} />
+          <Field label="Idade" name="age" type="number" min={1} max={120} defaultValue={profile?.age ?? ""} />
           <label className="block">
             <span className="field-label">Sexo</span>
             <select className="field mt-1" name="sex" defaultValue={profile?.sex ?? ""}>
@@ -1906,9 +1546,25 @@ function ProfileView({
               <option value="outro">Outro</option>
             </select>
           </label>
-          <Field label="Altura (cm)" name="height_cm" type="number" defaultValue={profile?.height_cm ?? ""} />
-          <Field label="Peso atual (kg)" name="current_weight_kg" type="number" step="0.1" defaultValue={profile?.current_weight_kg ?? ""} />
-          <Field label="Gordura (%)" name="body_fat_percent" type="number" step="0.1" defaultValue={profile?.body_fat_percent ?? ""} />
+          <Field label="Altura (cm)" name="height_cm" type="number" min={50} max={260} defaultValue={profile?.height_cm ?? ""} />
+          <Field
+            label="Peso atual (kg)"
+            name="current_weight_kg"
+            type="number"
+            min={20}
+            max={500}
+            step="0.1"
+            defaultValue={profile?.current_weight_kg ?? ""}
+          />
+          <Field
+            label="Gordura (%)"
+            name="body_fat_percent"
+            type="number"
+            min={0}
+            max={80}
+            step="0.1"
+            defaultValue={profile?.body_fat_percent ?? ""}
+          />
         </div>
         <button className="btn-primary mt-4" disabled={isSubmitting} type="submit">
           <Save size={16} />
@@ -2149,7 +1805,7 @@ function WorkoutModal({
       </h2>
       <form className="mt-5 space-y-4" onSubmit={onSubmit}>
         <input name="workout_id" type="hidden" value={workout?.id ?? ""} readOnly />
-        <Field label="Nome do treino" name="name" defaultValue={workout?.name ?? ""} placeholder="Costas e biceps" required />
+        <Field label="Nome do treino" name="name" defaultValue={workout?.name ?? ""} placeholder="Costas e biceps" maxLength={80} required />
         <label className="block">
           <span className="field-label">Dia planejado</span>
           <select className="field mt-1" name="day_of_week" defaultValue={scheduledDay}>
@@ -2205,7 +1861,7 @@ function ExerciseModal({
         {modal.mode === "edit" ? "Editar exercicio" : "Adicionar exercicio"}
       </h2>
       <form className="mt-5 space-y-4" onSubmit={onSubmit}>
-        <Field label="Nome" name="exercise_name" defaultValue={exercise?.name ?? ""} placeholder="Supino reto" required />
+        <Field label="Nome" name="exercise_name" defaultValue={exercise?.name ?? ""} placeholder="Supino reto" maxLength={120} required />
         <label className="block">
           <span className="field-label">Musculo</span>
           <select className="field mt-1" name="muscle" defaultValue={exercise?.muscle ?? ""} required>
@@ -2218,9 +1874,9 @@ function ExerciseModal({
           </select>
         </label>
         <div className="grid grid-cols-3 gap-3">
-          <Field label="Series" name="sets" type="number" defaultValue={item?.sets ?? ""} />
-          <Field label="Reps" name="reps" defaultValue={item?.reps ?? ""} placeholder="8-12" />
-          <Field label="Carga" name="reference_load" type="number" step="0.5" defaultValue={item?.reference_load ?? ""} />
+          <Field label="Series" name="sets" type="number" min={1} max={30} defaultValue={item?.sets ?? ""} />
+          <Field label="Reps" name="reps" defaultValue={item?.reps ?? ""} placeholder="8-12" maxLength={20} />
+          <Field label="Carga" name="reference_load" type="number" min={0} max={1000} step="0.5" defaultValue={item?.reference_load ?? ""} />
         </div>
         <button className="btn-primary w-full" disabled={isSubmitting} type="submit">
           {isSubmitting ? "Salvando..." : "Salvar exercicio"}
@@ -2248,7 +1904,7 @@ function LoadModal({
       <h2 className="text-xl font-semibold text-neutral-950 dark:text-neutral-50">Atualizar carga</h2>
       <p className="mt-1 text-sm text-neutral-500">{exercise?.name ?? "Exercicio"} · hoje</p>
       <form className="mt-5 space-y-4" onSubmit={onSubmit}>
-        <Field label="Carga usada (kg)" name="load" type="number" step="0.5" defaultValue={modal.item.reference_load ?? ""} required />
+        <Field label="Carga usada (kg)" name="load" type="number" min={0} max={1000} step="0.5" defaultValue={modal.item.reference_load ?? ""} required />
         <button className="btn-primary w-full" disabled={isSubmitting} type="submit">
           {isSubmitting ? "Salvando..." : "Salvar carga"}
         </button>
@@ -2280,10 +1936,10 @@ function GoalModal({
             ))}
           </select>
         </label>
-        <Field label="Titulo" name="title" placeholder="Treinar 4x na semana" />
+        <Field label="Titulo" name="title" placeholder="Treinar 4x na semana" maxLength={100} />
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Alvo" name="target_value" type="number" step="0.1" required />
-          <Field label="Unidade" name="unit" placeholder="vezes" />
+          <Field label="Alvo" name="target_value" type="number" min={0.1} max={100000} step="0.1" required />
+          <Field label="Unidade" name="unit" placeholder="vezes" maxLength={20} />
         </div>
         <label className="block">
           <span className="field-label">Periodo</span>
@@ -2328,6 +1984,8 @@ function MetricModal({
           label={isWeight ? "Peso (kg)" : "Gordura (%)"}
           name="value"
           type="number"
+          min={isWeight ? 20 : 0}
+          max={isWeight ? 500 : 80}
           step="0.1"
           defaultValue={isWeight ? profile?.current_weight_kg ?? "" : profile?.body_fat_percent ?? ""}
           required
